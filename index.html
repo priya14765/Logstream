@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LogStream 50K (Lite) — Zero-Jank Virtualized Terminal</title>
+  <style>
+    :root {
+      --bg-app: #0d1117;
+      --bg-panel: #161b22;
+      --bg-row-hover: #1f2630;
+      --bg-row-alt: #11161d;
+      --bg-row-active: #26354d;
+      --border: #30363d;
+      --text-main: #c9d1d9;
+      --text-muted: #8b949e;
+      --info: #58a6ff;
+      --warn: #d29922;
+      --error: #f85149;
+      --debug: #a371f7;
+      --accent: #2f81f7;
+      --mark-bg: rgba(210, 153, 34, 0.35);
+      --mark-active-bg: #d29922;
+      --row-height: 28px;
+      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow: hidden;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* Header / Stats Bar */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      color: #f0f6fc;
+    }
+
+    .pulse-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #3fb950;
+      box-shadow: 0 0 8px #3fb950;
+      transition: background 0.2s, box-shadow 0.2s;
+    }
+
+    .pulse-dot.paused {
+      background: var(--warn);
+      box-shadow: none;
+    }
+
+    .stats-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .stat {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .stat-label {
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .stat-value {
+      font-weight: 700;
+      color: #f0f6fc;
+    }
+
+    .stat-value.ok {
+      color: #3fb950;
+    }
+
+    .sparkline-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    #sparklineCanvas {
+      display: block;
+      width: 110px;
+      height: 22px;
+    }
+
+    /* Controls Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-main);
+      background: #21262d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #30363d;
+      border-color: #8b949e;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+      color: #ffffff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: #388bfd;
+    }
+
+    button.level-btn {
+      font-weight: 600;
+      opacity: 0.45;
+    }
+
+    button.level-btn.active {
+      opacity: 1;
+    }
+
+    button.level-btn[data-level="INFO"].active {
+      color: var(--info);
+      border-color: var(--info);
+      background: rgba(88, 166, 255, 0.12);
+    }
+
+    button.level-btn[data-level="WARN"].active {
+      color: var(--warn);
+      border-color: var(--warn);
+      background: rgba(210, 153, 34, 0.12);
+    }
+
+    button.level-btn[data-level="ERROR"].active {
+      color: var(--error);
+      border-color: var(--error);
+      background: rgba(248, 81, 73, 0.12);
+    }
+
+    button.level-btn[data-level="DEBUG"].active {
+      color: var(--debug);
+      border-color: var(--debug);
+      background: rgba(163, 113, 247, 0.12);
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .search-input {
+      width: 240px;
+      padding: 5px 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-main);
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+    }
+
+    .search-input.invalid {
+      border-color: var(--error);
+      background: rgba(248, 81, 73, 0.1);
+    }
+
+    .regex-toggle.active {
+      color: #3fb950;
+      border-color: #3fb950;
+      background: rgba(63, 185, 80, 0.12);
+    }
+
+    .match-status {
+      min-width: 78px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .error-hint {
+      color: var(--error);
+      font-size: 11px;
+    }
+
+    /* Virtual Terminal Viewport */
+    .viewport-wrapper {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: var(--bg-app);
+    }
+
+    .log-viewport {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      overflow-x: auto;
+      position: relative;
+      contain: strict;
+    }
+
+    .log-spacer {
+      position: relative;
+      width: 100%;
+      min-width: 900px;
+    }
+
+    /* Pooled log rows strictly capped at 60 */
+    .log-row {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--row-height);
+      line-height: var(--row-height);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-bottom: 1px solid rgba(48, 54, 61, 0.45);
+      will-change: transform;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .log-row.alt {
+      background: var(--bg-row-alt);
+    }
+
+    .log-row:hover {
+      background: var(--bg-row-hover);
+    }
+
+    .log-row.active-match {
+      background: var(--bg-row-active);
+      outline: 1px solid var(--warn);
+      outline-offset: -1px;
+      z-index: 2;
+    }
+
+    .col-id {
+      color: #6e7681;
+      width: 62px;
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .col-time {
+      color: var(--text-muted);
+      width: 96px;
+      flex-shrink: 0;
+    }
+
+    .col-level {
+      width: 56px;
+      flex-shrink: 0;
+      font-weight: 700;
+      text-align: center;
+      border-radius: 3px;
+      font-size: 11px;
+      line-height: 18px;
+    }
+
+    .lvl-INFO { color: var(--info); background: rgba(88, 166, 255, 0.12); }
+    .lvl-WARN { color: var(--warn); background: rgba(210, 153, 34, 0.12); }
+    .lvl-ERROR { color: var(--error); background: rgba(248, 81, 73, 0.15); }
+    .lvl-DEBUG { color: var(--debug); background: rgba(163, 113, 247, 0.12); }
+
+    .col-service {
+      color: #7ee787;
+      width: 120px;
+      flex-shrink: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .col-msg {
+      color: var(--text-main);
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .col-msg mark {
+      background: var(--mark-bg);
+      color: #f0f6fc;
+      border-radius: 2px;
+      padding: 0 1px;
+    }
+
+    .log-row.active-match .col-msg mark {
+      background: var(--mark-active-bg);
+      color: #0d1117;
+      font-weight: 700;
+    }
+
+    /* Jump to Latest Button */
+    .jump-latest {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      font-weight: 700;
+      background: #1f6feb;
+      color: #ffffff;
+      border: 1px solid #58a6ff;
+      border-radius: 999px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+
+    .jump-latest.visible {
+      display: inline-flex;
+    }
+
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 14px;
+      pointer-events: none;
+    }
+
+    .empty-state.visible {
+      display: flex;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span id="pulseDot" class="pulse-dot" aria-hidden="true"></span>
+        <span>LogStream 50K (Lite)</span>
+      </div>
+
+      <div class="stats-bar">
+        <div class="stat">
+          <span class="stat-label">TOTAL LOGS</span>
+          <span id="statTotal" class="stat-value">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">FILTERED</span>
+          <span id="statFiltered" class="stat-value">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">DOM NODES</span>
+          <span id="statDomNodes" class="stat-value ok">0 / 60</span>
+        </div>
+        <div class="sparkline-wrap" title="Live ERR/WARN rate per second">
+          <span class="stat-label">ERR/WARN</span>
+          <canvas id="sparklineCanvas" width="110" height="22"></canvas>
+        </div>
+      </div>
+    </header>
+
+    <section class="toolbar" aria-label="Log Controls">
+      <div class="controls-group">
+        <button id="toggleStreamBtn" class="primary">Pause Stream</button>
+        <button id="clearLogsBtn">Clear</button>
+
+        <span style="color: var(--border);">|</span>
+
+        <button class="level-btn active" data-level="INFO">INFO</button>
+        <button class="level-btn active" data-level="WARN">WARN</button>
+        <button class="level-btn active" data-level="ERROR">ERROR</button>
+        <button class="level-btn active" data-level="DEBUG">DEBUG</button>
+      </div>
+
+      <div class="controls-group">
+        <div class="search-box">
+          <input
+            id="searchInput"
+            class="search-input"
+            type="text"
+            placeholder="Search logs... (Enter: Next)"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="regexToggleBtn" class="regex-toggle" title="Toggle Regular Expression search">.*</button>
+          <button id="prevMatchBtn" disabled title="Previous Match (Shift+Enter)">Prev</button>
+          <button id="nextMatchBtn" disabled title="Next Match (Enter)">Next</button>
+          <span id="matchStatus" class="match-status">0 / 0</span>
+        </div>
+        <span id="regexError" class="error-hint" role="alert"></span>
+      </div>
+    </section>
+
+    <main class="viewport-wrapper">
+      <div id="logViewport" class="log-viewport" role="log" aria-live="off">
+        <div id="logSpacer" class="log-spacer"></div>
+      </div>
+      <div id="emptyState" class="empty-state">No logs match the current filter or search criteria.</div>
+    </main>
+  </div>
+
+  <button id="jumpLatestBtn" class="jump-latest" type="button">
+    Jump to Latest ↓
+  </button>
+
+  <script>
+    (() => {
+      // ============================================================
+      // Configuration & Constants
+      // ============================================================
+      const INITIAL_LOG_COUNT = 50000;
+      const LIVE_LOGS_PER_SEC = 25;
+      const STREAM_INTERVAL_MS = 1000 / LIVE_LOGS_PER_SEC; // 40ms
+      const ROW_HEIGHT = 28;
+      const OVERSCAN = 5;
+      const MAX_DOM_NODES = 60; // Hard cap: strictly <= 60 .log-row elements
+
+      const LEVELS = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
+      const LEVEL_WEIGHTS = [
+        'INFO', 'INFO', 'INFO', 'INFO', 'INFO', 'INFO',
+        'DEBUG', 'DEBUG',
+        'WARN',
+        'ERROR'
+      ];
+      const SERVICES = [
+        'api-gateway', 'auth-service', 'billing-worker',
+        'cache-redis', 'db-replica-2', 'edge-proxy', 'scheduler'
+      ];
+      const MESSAGES = [
+        'GET /api/v1/users/profile 200 OK (12ms)',
+        'POST /api/v2/checkout/session 201 Created (84ms)',
+        'Cache miss for key session:u_918273, falling back to primary',
+        'Connection pool utilization at 82% (41/50 active)',
+        'Upstream timeout after 5000ms on /internal/ledger/sync',
+        'Token refresh succeeded {"uid":"usr_4409","ttl":3600}',
+        'Retrying webhook delivery attempt 2/5 to partner endpoint',
+        'Unhandled rejection: ECONNRESET socket hang up at port 5432',
+        'Rate limit warning: client 10.42.8.19 reached 95% quota',
+        'XSS probe blocked: <script>alert(1)<\/script>',
+        'Sanitized user input: <img src=x onerror=alert("xss")>'
+      ];
+
+      // ============================================================
+      // Application State
+      // ============================================================
+      let logs = [];
+      let filteredIndices = [];
+      let matchPositions = []; // Indices into filteredIndices
+      let activeMatchCursor = -1;
+      let nextId = 1;
+
+      const activeLevels = new Set(LEVELS);
+      let searchQuery = '';
+      let isRegexMode = false;
+      let compiledRegex = null;
+
+      let isStreaming = true;
+      let streamTimerId = null;
+
+      let isAutoScrollPinned = true;
+      let isProgrammaticScroll = false;
+      let rafScheduled = false;
+
+      // Sparkline state (last 30 seconds of error/warn counts)
+      const SPARKLINE_BUCKETS = 30;
+      const errWarnBuckets = new Array(SPARKLINE_BUCKETS).fill(0);
+      let currentSecErrWarn = 0;
+
+      // ============================================================
+      // DOM References
+      // ============================================================
+      const viewport = document.getElementById('logViewport');
+      const spacer = document.getElementById('logSpacer');
+      const emptyState = document.getElementById('emptyState');
+      const jumpLatestBtn = document.getElementById('jumpLatestBtn');
+
+      const statTotal = document.getElementById('statTotal');
+      const statFiltered = document.getElementById('statFiltered');
+      const statDomNodes = document.getElementById('statDomNodes');
+      const pulseDot = document.getElementById('pulseDot');
+
+      const toggleStreamBtn = document.getElementById('toggleStreamBtn');
+      const clearLogsBtn = document.getElementById('clearLogsBtn');
+      const levelBtns = Array.from(document.querySelectorAll('.level-btn'));
+      const searchInput = document.getElementById('searchInput');
+      const regexToggleBtn = document.getElementById('regexToggleBtn');
+      const prevMatchBtn = document.getElementById('prevMatchBtn');
+      const nextMatchBtn = document.getElementById('nextMatchBtn');
+      const matchStatus = document.getElementById('matchStatus');
+      const regexError = document.getElementById('regexError');
+
+      const sparklineCanvas = document.getElementById('sparklineCanvas');
+      const sparkCtx = sparklineCanvas.getContext('2d');
+
+      // ============================================================
+      // Fixed DOM Node Pool (Strictly 60 .log-row elements)
+      // ============================================================
+      const rowPool = [];
+
+      function initRowPool() {
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < MAX_DOM_NODES; i++) {
+          const row = document.createElement('div');
+          row.className = 'log-row';
+          row.style.display = 'none';
+
+          const idEl = document.createElement('span');
+          idEl.className = 'col-id';
+
+          const timeEl = document.createElement('span');
+          timeEl.className = 'col-time';
+
+          const levelEl = document.createElement('span');
+          levelEl.className = 'col-level';
+
+          const serviceEl = document.createElement('span');
+          serviceEl.className = 'col-service';
+
+          const msgEl = document.createElement('span');
+          msgEl.className = 'col-msg';
+
+          row.append(idEl, timeEl, levelEl, serviceEl, msgEl);
+          frag.appendChild(row);
+          rowPool.push({ row, idEl, timeEl, levelEl, serviceEl, msgEl });
+        }
+        spacer.appendChild(frag);
+      }
+
+      // ============================================================
+      // Log Generator (Starter-style mock stream)
+      // ============================================================
+      function formatTimestamp(ms) {
+        const d = new Date(ms);
+        const h = String(d.getHours()).padStart(2, '0');
+        const m = String(d.getMinutes()).padStart(2, '0');
+        const s = String(d.getSeconds()).padStart(2, '0');
+        const milli = String(d.getMilliseconds()).padStart(3, '0');
+        return `${h}:${m}:${s}.${milli}`;
+      }
+
+      function createLogEntry(timestampMs) {
+        const id = nextId++;
+        const level = LEVEL_WEIGHTS[(Math.random() * LEVEL_WEIGHTS.length) | 0];
+        const service = SERVICES[(Math.random() * SERVICES.length) | 0];
+        const message = MESSAGES[(Math.random() * MESSAGES.length) | 0];
+        return {
+          id,
+          time: formatTimestamp(timestampMs),
+          level,
+          service,
+          message,
+          searchText: `${level} ${service} ${message}`.toLowerCase()
+        };
+      }
+
+      function seedInitialLogs(count) {
+        const now = Date.now();
+        const start = now - count * 20;
+        for (let i = 0; i < count; i++) {
+          logs.push(createLogEntry(start + i * 20));
+        }
+        rebuildFilteredIndices();
+      }
+
+      // ============================================================
+      // Filtering & Search Indexing
+      // ============================================================
+      function compileSearch() {
+        regexError.textContent = '';
+        searchInput.classList.remove('invalid');
+        compiledRegex = null;
+
+        if (!searchQuery) return true;
+
+        if (isRegexMode) {
+          try {
+            compiledRegex = new RegExp(searchQuery, 'gi');
+            return true;
+          } catch (err) {
+            regexError.textContent = 'Invalid regex';
+            searchInput.classList.add('invalid');
+            return false;
+          }
+        }
+        return true;
+      }
+
+      function matchesSearch(log) {
+        if (!searchQuery) return false;
+        if (isRegexMode) {
+          if (!compiledRegex) return false;
+          compiledRegex.lastIndex = 0;
+          return compiledRegex.test(log.message) || compiledRegex.test(log.service);
+        }
+        return log.searchText.includes(searchQuery.toLowerCase());
+      }
+
+      function rebuildFilteredIndices() {
+        compileSearch();
+        filteredIndices = [];
+        matchPositions = [];
+
+        for (let i = 0; i < logs.length; i++) {
+          const log = logs[i];
+          if (!activeLevels.has(log.level)) continue;
+          const filteredPos = filteredIndices.length;
+          filteredIndices.push(i);
+          if (searchQuery && matchesSearch(log)) {
+            matchPositions.push(filteredPos);
+          }
+        }
+
+        if (matchPositions.length === 0) {
+          activeMatchCursor = -1;
+        } else if (activeMatchCursor >= matchPositions.length || activeMatchCursor < 0) {
+          activeMatchCursor = 0;
+        }
+
+        updateSearchUI();
+        scheduleRender();
+      }
+
+      function updateSearchUI() {
+        const count = matchPositions.length;
+        const hasMatches = count > 0;
+        prevMatchBtn.disabled = !hasMatches;
+        nextMatchBtn.disabled = !hasMatches;
+        matchStatus.textContent = hasMatches
+          ? `${activeMatchCursor + 1} / ${count.toLocaleString()}`
+          : '0 / 0';
+      }
+
+      // Safe XSS-proof highlighting using DOM text nodes & <mark>
+      function renderHighlightedText(container, text) {
+        container.textContent = '';
+        if (!searchQuery || (isRegexMode && !compiledRegex)) {
+          container.textContent = text;
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        if (isRegexMode) {
+          compiledRegex.lastIndex = 0;
+          let lastIdx = 0;
+          let match;
+          let guard = 0;
+          while ((match = compiledRegex.exec(text)) !== null && guard++ < 50) {
+            if (match[0].length === 0) {
+              compiledRegex.lastIndex++;
+              continue;
+            }
+            if (match.index > lastIdx) {
+              frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+            }
+            const mark = document.createElement('mark');
+            mark.textContent = match[0];
+            frag.appendChild(mark);
+            lastIdx = match.index + match[0].length;
+          }
+          if (lastIdx < text.length) {
+            frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+          }
+        } else {
+          const lowerText = text.toLowerCase();
+          const lowerQuery = searchQuery.toLowerCase();
+          const qLen = lowerQuery.length;
+          let pos = 0;
+          let found;
+          while ((found = lowerText.indexOf(lowerQuery, pos)) !== -1) {
+            if (found > pos) {
+              frag.appendChild(document.createTextNode(text.slice(pos, found)));
+            }
+            const mark = document.createElement('mark');
+            mark.textContent = text.slice(found, found + qLen);
+            frag.appendChild(mark);
+            pos = found + qLen;
+          }
+          if (pos < text.length) {
+            frag.appendChild(document.createTextNode(text.slice(pos)));
+          }
+        }
+
+        container.appendChild(frag);
+      }
+
+      // ============================================================
+      // Virtual Window Calculation & Render Loop
+      // ============================================================
+      function getVisibleRange(scrollTop, viewportHeight, rowHeight, totalCount, overscan = OVERSCAN) {
+        const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+        const rawVisibleCount = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
+        const clampedCount = Math.min(rawVisibleCount, MAX_DOM_NODES);
+        const end = Math.min(totalCount, start + clampedCount);
+        return { start, end, offsetY: start * rowHeight };
+      }
+
+      function scheduleRender() {
+        if (rafScheduled) return;
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          render();
+        });
+      }
+
+      function render() {
+        const totalFiltered = filteredIndices.length;
+        const totalHeight = totalFiltered * ROW_HEIGHT;
+        spacer.style.height = `${totalHeight}px`;
+
+        if (isAutoScrollPinned && totalFiltered > 0) {
+          isProgrammaticScroll = true;
+          viewport.scrollTop = Math.max(0, totalHeight - viewport.clientHeight);
+          isProgrammaticScroll = false;
+        }
+
+        emptyState.classList.toggle('visible', totalFiltered === 0);
+
+        const scrollTop = viewport.scrollTop;
+        const viewportHeight = viewport.clientHeight || 600;
+        const { start, end } = getVisibleRange(scrollTop, viewportHeight, ROW_HEIGHT, totalFiltered, OVERSCAN);
+        const activeMatchFilteredIdx =
+          activeMatchCursor >= 0 ? matchPositions[activeMatchCursor] : -1;
+
+        let activeNodes = 0;
+
+        for (let poolIdx = 0; poolIdx < MAX_DOM_NODES; poolIdx++) {
+          const filteredIdx = start + poolIdx;
+          const node = rowPool[poolIdx];
+
+          if (filteredIdx >= end || filteredIdx >= totalFiltered) {
+            node.row.style.display = 'none';
+            continue;
+          }
+
+          const log = logs[filteredIndices[filteredIdx]];
+          node.row.style.display = 'flex';
+          node.row.style.transform = `translateY(${filteredIdx * ROW_HEIGHT}px)`;
+          node.row.classList.toggle('alt', (filteredIdx & 1) === 1);
+          node.row.classList.toggle('active-match', filteredIdx === activeMatchFilteredIdx);
+
+          node.idEl.textContent = `#${log.id}`;
+          node.timeEl.textContent = log.time;
+          node.levelEl.textContent = log.level;
+          node.levelEl.className = `col-level lvl-${log.level}`;
+          node.serviceEl.textContent = log.service;
+          renderHighlightedText(node.msgEl, log.message);
+
+          activeNodes++;
+        }
+
+        // Update Live Stats
+        statTotal.textContent = logs.length.toLocaleString();
+        statFiltered.textContent = totalFiltered.toLocaleString();
+        statDomNodes.textContent = `${activeNodes} / ${MAX_DOM_NODES}`;
+      }
+
+      // ============================================================
+      // Sticky Auto-Scroll & Jump-to-Match
+      // ============================================================
+      function updateAutoScrollPin() {
+        if (isProgrammaticScroll) return;
+        const distFromBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+        const pinned = distFromBottom <= 40;
+        if (pinned !== isAutoScrollPinned) {
+          isAutoScrollPinned = pinned;
+          jumpLatestBtn.classList.toggle('visible', !isAutoScrollPinned);
+        }
+      }
+
+      function jumpToLatest() {
+        isAutoScrollPinned = true;
+        jumpLatestBtn.classList.remove('visible');
+        isProgrammaticScroll = true;
+        viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+        isProgrammaticScroll = false;
+        scheduleRender();
+      }
+
+      function jumpToMatch(delta) {
+        if (matchPositions.length === 0) return;
+        activeMatchCursor = (activeMatchCursor + delta + matchPositions.length) % matchPositions.length;
+        const targetFilteredIdx = matchPositions[activeMatchCursor];
+
+        // Unpin auto-scroll so user stays on the jumped match
+        isAutoScrollPinned = false;
+        jumpLatestBtn.classList.add('visible');
+
+        const targetTop = targetFilteredIdx * ROW_HEIGHT;
+        const centeredTop = Math.max(0, targetTop - Math.floor(viewport.clientHeight / 2) + ROW_HEIGHT / 2);
+
+        isProgrammaticScroll = true;
+        viewport.scrollTop = centeredTop;
+        isProgrammaticScroll = false;
+
+        updateSearchUI();
+        scheduleRender();
+      }
+
+      // ============================================================
+      // Sparkline Canvas
+      // ============================================================
+      function drawSparkline() {
+        const w = sparklineCanvas.width;
+        const h = sparklineCanvas.height;
+        sparkCtx.clearRect(0, 0, w, h);
+
+        const maxVal = Math.max(5, ...errWarnBuckets);
+        const stepX = w / (SPARKLINE_BUCKETS - 1);
+
+        sparkCtx.beginPath();
+        sparkCtx.strokeStyle = '#f85149';
+        sparkCtx.lineWidth = 1.5;
+
+        for (let i = 0; i < SPARKLINE_BUCKETS; i++) {
+          const x = i * stepX;
+          const y = h - 2 - (errWarnBuckets[i] / maxVal) * (h - 4);
+          if (i === 0) sparkCtx.moveTo(x, y);
+          else sparkCtx.lineTo(x, y);
+        }
+        sparkCtx.stroke();
+      }
+
+      setInterval(() => {
+        errWarnBuckets.shift();
+        errWarnBuckets.push(currentSecErrWarn);
+        currentSecErrWarn = 0;
+        drawSparkline();
+      }, 1000);
+
+      // ============================================================
+      // Live Streaming Loop (25 logs/second)
+      // ============================================================
+      function startStream() {
+        if (streamTimerId !== null) return;
+        isStreaming = true;
+        pulseDot.classList.remove('paused');
+        toggleStreamBtn.textContent = 'Pause Stream';
+        toggleStreamBtn.classList.add('primary');
+
+        streamTimerId = setInterval(() => {
+          const entry = createLogEntry(Date.now());
+          const idx = logs.length;
+          logs.push(entry);
+
+          if (entry.level === 'ERROR' || entry.level === 'WARN') {
+            currentSecErrWarn++;
+          }
+
+          if (activeLevels.has(entry.level)) {
+            const filteredPos = filteredIndices.length;
+            filteredIndices.push(idx);
+            if (searchQuery && matchesSearch(entry)) {
+              matchPositions.push(filteredPos);
+              updateSearchUI();
+            }
+          }
+
+          scheduleRender();
+        }, STREAM_INTERVAL_MS);
+      }
+
+      function stopStream() {
+        if (streamTimerId !== null) {
+          clearInterval(streamTimerId);
+          streamTimerId = null;
+        }
+        isStreaming = false;
+        pulseDot.classList.add('paused');
+        toggleStreamBtn.textContent = 'Resume Stream';
+        toggleStreamBtn.classList.remove('primary');
+      }
+
+      // ============================================================
+      // Event Listeners
+      // ============================================================
+      viewport.addEventListener('scroll', () => {
+        updateAutoScrollPin();
+        scheduleRender();
+      }, { passive: true });
+
+      window.addEventListener('resize', scheduleRender);
+
+      jumpLatestBtn.addEventListener('click', jumpToLatest);
+
+      toggleStreamBtn.addEventListener('click', () => {
+        if (isStreaming) stopStream();
+        else startStream();
+      });
+
+      clearLogsBtn.addEventListener('click', () => {
+        logs = [];
+        filteredIndices = [];
+        matchPositions = [];
+        activeMatchCursor = -1;
+        updateSearchUI();
+        scheduleRender();
+      });
+
+      levelBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const level = btn.dataset.level;
+          if (activeLevels.has(level)) {
+            activeLevels.delete(level);
+            btn.classList.remove('active');
+          } else {
+            activeLevels.add(level);
+            btn.classList.add('active');
+          }
+          rebuildFilteredIndices();
+        });
+      });
+
+      searchInput.addEventListener('input', () => {
+        searchQuery = searchInput.value;
+        activeMatchCursor = 0;
+        rebuildFilteredIndices();
+      });
+
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          jumpToMatch(e.shiftKey ? -1 : 1);
+        }
+      });
+
+      regexToggleBtn.addEventListener('click', () => {
+        isRegexMode = !isRegexMode;
+        regexToggleBtn.classList.toggle('active', isRegexMode);
+        activeMatchCursor = 0;
+        rebuildFilteredIndices();
+      });
+
+      prevMatchBtn.addEventListener('click', () => jumpToMatch(-1));
+      nextMatchBtn.addEventListener('click', () => jumpToMatch(1));
+
+      // ============================================================
+      // Bootstrap
+      // ============================================================
+      initRowPool();
+      seedInitialLogs(INITIAL_LOG_COUNT);
+      drawSparkline();
+      jumpToLatest();
+      startStream();
+    })();
+  </script>
+</body>
+</html>
